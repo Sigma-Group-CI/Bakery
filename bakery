@@ -1,0 +1,12 @@
+#!/bin/sh
+# <summary>
+# Runs Bakery from this folder without installing it, by putting the folder
+# on PYTHONPATH and starting the package.
+# </summary>
+# <remarks>
+# Resolves symlinks so a link to this file from elsewhere still finds the
+# package. install.sh writes its own copy of this wrapper into ~/.local/bin
+# rather than linking here, because a synced folder can lose the exec bit.
+# </remarks>
+DIR="$(dirname "$(readlink -f "$0")")"
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m bakery_app "$@"

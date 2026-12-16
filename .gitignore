@@ -1,0 +1,70 @@
+# Output folders from the packaging convention, root anchored
+/Bakery Dist/
+/Bakery Git/
+/Bakery Web/
+/Bakery App/
+/Bakery Vite/
+
+# Dependencies and build output
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+target/
+bin/
+obj/
+coverage/
+
+# Archives, logs, temp
+*.zip
+*.7z
+*.tar.gz
+*.log
+*.tmp
+*.bak
+
+# Secrets. Both cases, because zip and gitignore matching is case sensitive.
+# Keep a committed *.example.* template beside anything real.
+.env
+.env.*
+!.env.example
+*credential*
+*Credential*
+*CREDENTIAL*
+*password*
+*Password*
+*PASSWORD*
+*secret*
+*Secret*
+*SECRET*
+*cred*
+*Cred*
+*token*
+*Token*
+*sftp*
+*SFTP*
+*ftp*
+*FTP*
+*.pem
+*.key
+*.pfx
+id_rsa*
+connection.txt
+*config.local*
+
+# Editor and OS noise
+.DS_Store
+*.swp
+Thumbs.db
+@eaDir/
+$RECYCLE.BIN/
+
+# The app's own data file: settings and connections, written at runtime beside the app.
+# bakery.example.json is the committed template. Passwords are never in it.
+/bakery.json
+/bakery.tmp

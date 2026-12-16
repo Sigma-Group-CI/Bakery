@@ -1,0 +1,11 @@
+# Menu entry for Bakery. install.sh copies this into
+# ~/.local/share/applications with Exec and Icon pointing at the installed copies.
+[Desktop Entry]
+Type=Application
+Name=Bakery
+Comment=Connect to SQL Server, run queries, browse tables and restore .bak files
+Exec=bakery
+Icon=bakery
+Terminal=false
+Categories=Development;Database;
+Keywords=sql;server;mssql;database;restore;backup;bak;query;

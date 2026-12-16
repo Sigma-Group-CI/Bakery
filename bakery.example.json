@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "settings": {
+    "login_timeout": 8,
+    "query_timeout": 0,
+    "page_size": 200,
+    "max_rows": 10000,
+    "backup_dir": "/var/opt/mssql/backups",
+    "confirm_destructive": true,
+    "theme": "dark"
+  },
+  "connections": [
+    {
+      "id": "0123456789ab",
+      "name": "Local Docker",
+      "host": "127.0.0.1",
+      "port": 1433,
+      "user": "sa",
+      "database": "master",
+      "container": "mssql",
+      "remember_password": false
+    }
+  ]
+}

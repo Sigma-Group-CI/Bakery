@@ -19,6 +19,8 @@ When the desktop has a system tray the window lives behind a tray icon:
 closing it only hides it, the tray menu or a click on the icon shows it
 again, and Quit (File menu, Ctrl+Q or the tray) is the only way to end the
 process. With no tray, closing the window quits as before.
+The updater only says that a new version is out or installed; everything
+the user sees of it, and the question before a restart, is here.
 </remarks>
 """
 from __future__ import annotations
@@ -36,7 +38,7 @@ from pathlib import Path
 from typing import Callable
 
 from PyQt6 import sip
-from PyQt6.QtCore import QDate, QDateTime, QLocale, QMimeData, QPointF, QRectF, QSize, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QDate, QDateTime, QLocale, QMimeData, QPointF, QProcess, QRectF, QSize, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import (QAction, QBrush, QColor, QDoubleValidator, QFont, QFontDatabase, QIcon, QIntValidator,
                          QKeySequence, QPainter, QPainterPath, QPalette, QPen, QTextCursor)
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDateTimeEdit, QDialog,
@@ -51,6 +53,8 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboB
 from . import APP_ID, APP_NAME, __version__, docker, finder, sql
 from .db import BatchResult, DriverMissing, ResultSet, Session
 from .model import APP_DIR, SETTING_RANGES, THEMES, Connection, LocalStore, PasswordStore, Settings
+from .updater import PROGRAM, Updater
+from .updaterules import version_text
 
 GREEN = QColor("#2e8b57")
 RED = QColor("#c0392b")
@@ -538,6 +542,93 @@ class SettingsDialog(QDialog):
         s.theme = THEMES[self.theme.currentIndex()]
         s.clamp()
         self.accept()
+
+
+class UpdateBox(QGroupBox):
+    """
+    <summary>The Updates part of the About dialog: what the updater last said, and the buttons that apply now.</summary>
+    <remarks>
+    Follows the updater's changed signal, so it stays right while a check
+    or a download runs. Update now and Restart go through the main window,
+    which refuses while database work is running.
+    </remarks>
+    """
+
+    def __init__(self, main: "MainWindow", updater: Updater):
+        """
+        <summary>Build the box and connect it to the updater, which outlives it.</summary>
+        <param name="main">The window that starts the install and the restart.</param>
+        <param name="updater">The running updater.</param>
+        """
+        super().__init__("Updates")
+        self.updater = updater
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.install_btn = QPushButton("Update now")
+        self.install_btn.clicked.connect(lambda: main.install_update())
+        self.restart_btn = QPushButton("Restart Bakery")
+        self.restart_btn.clicked.connect(lambda: main.restart_updated())
+        self.notes_btn = QPushButton("Release notes")
+        self.notes_btn.clicked.connect(lambda: updater.open_page())
+        self.skip_btn = QPushButton("Not this version")
+        self.skip_btn.clicked.connect(lambda: updater.skip())
+        self.check_btn = QPushButton("Check now")
+        self.check_btn.clicked.connect(lambda: updater.check())
+        row = QHBoxLayout()
+        for button in (self.install_btn, self.restart_btn, self.notes_btn, self.skip_btn, self.check_btn):
+            button.setAutoDefault(False)
+            row.addWidget(button)
+        row.addStretch()
+        self.daily = QCheckBox("Look for a new version once a day")
+        self.daily.setChecked(updater.daily)
+        self.daily.toggled.connect(updater.set_daily)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.message)
+        layout.addLayout(row)
+        layout.addWidget(self.daily)
+        updater.changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """<summary>Show the updater's message and only the buttons that would do something.</summary>"""
+        u = self.updater
+        installed = u.state == "installed"
+        self.message.setText(u.message)
+        self.install_btn.setVisible(u.can_install)
+        self.restart_btn.setVisible(installed)
+        self.notes_btn.setVisible(u.on_offer)
+        self.skip_btn.setVisible(u.on_offer)
+        self.check_btn.setVisible(not installed)
+        self.check_btn.setEnabled(not u.busy)
+
+
+class AboutDialog(QDialog):
+    """<summary>What Bakery is, its version, where it keeps things, and the Updates box when there is an updater.</summary>"""
+
+    def __init__(self, main: "MainWindow"):
+        """<summary>Build the dialog from the window's stores and its updater.</summary>"""
+        super().__init__(main)
+        self.setWindowTitle(f"About {APP_NAME}")
+        text = QLabel(f"<b>{APP_NAME}</b> {__version__}<br><br>"
+                      "A SQL Server client for Debian family Linux: saved connections, a query editor, "
+                      "a table browser and restore from .bak, including into a Docker container.<br><br>"
+                      f"Connections are stored in <code>{html.escape(str(main.store.path))}</code> (no passwords). "
+                      f"Remembered passwords are in <code>{html.escape(str(main.passwords.path))}</code>, owner only.")
+        text.setWordWrap(True)
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(64, 64))
+        top = QHBoxLayout()
+        top.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(text, 1)
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        if main.updater is not None:
+            layout.addWidget(UpdateBox(main, main.updater))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)
+        self.setMinimumWidth(560)
 
 
 class RestoreDialog(QDialog):
@@ -2055,6 +2146,8 @@ class MainWindow(QMainWindow):
         self._query_seq = 0
         self._quitting = False
         self._tray_explained = False
+        self.updater: Updater | None = None
+        self._update_message_up = False
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
         self.resize(1200, 760)
@@ -2106,6 +2199,9 @@ class MainWindow(QMainWindow):
         self.act_show = act(f"Show {APP_NAME}", "view-restore", self.toggle_window)
         self.act_quit = act("Quit", "application-exit", self.quit_app, "Ctrl+Q")
         self.act_about = act("About", "help-about", self.about)
+        # Hidden until the updater has something to offer; _refresh_update words it.
+        self.act_update = act("Update", "system-software-update", self.update_action)
+        self.act_update.setVisible(False)
 
         self.conn_combo = QComboBox()
         self.conn_combo.setMinimumWidth(220)
@@ -2151,7 +2247,9 @@ class MainWindow(QMainWindow):
         m_tools.addAction(self.act_data)
         m_tools.addSeparator()
         m_tools.addAction(self.act_settings)
-        mb.addMenu("&Help").addAction(self.act_about)
+        m_help = mb.addMenu("&Help")
+        m_help.addAction(self.act_update)
+        m_help.addAction(self.act_about)
 
         self.tree = ObjectTree()
         self.tree.setHeaderHidden(True)
@@ -2721,12 +2819,107 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.store.path.parent)))
 
     def about(self) -> None:
-        QMessageBox.about(self, f"About {APP_NAME}",
-                          f"<b>{APP_NAME}</b> {__version__}<br><br>"
-                          "A SQL Server client for Debian family Linux: saved connections, a query editor, "
-                          "a table browser and restore from .bak, including into a Docker container.<br><br>"
-                          f"Connections are stored in <code>{self.store.path}</code> (no passwords). "
-                          f"Remembered passwords are in <code>{self.passwords.path}</code>, owner only.")
+        """<summary>Show the About dialog, which holds the Updates box.</summary>"""
+        dlg = AboutDialog(self)
+        dlg.exec()
+        dlg.deleteLater()
+
+    # -- updates
+    def use_updater(self, updater: Updater) -> None:
+        """
+        <summary>Connect the updater to the menus, the tray and the log.</summary>
+        <param name="updater">Made by main and not here, so a window built by a test never goes online.</param>
+        """
+        self.updater = updater
+        updater.changed.connect(self._refresh_update)
+        updater.announced.connect(self._update_announced)
+        updater.restart_needed.connect(self._update_installed)
+        updater.quit_now.connect(self.quit_app)
+
+    def _refresh_update(self) -> None:
+        """<summary>Show the update entry in the Help and tray menus while a version is on offer or waiting for a restart.</summary>"""
+        u = self.updater
+        installed = u.state == "installed"
+        if u.release is not None:
+            latest = version_text(u.release.version)
+            self.act_update.setText(f"Restart into version {latest}…" if installed else f"Update to version {latest}…")
+        self.act_update.setVisible(installed or u.on_offer)
+
+    def update_action(self) -> None:
+        """<summary>The menus' update entry: restart when the new version is in place, otherwise show the offer in About.</summary>"""
+        modal = QApplication.activeModalWidget()
+        if modal is not None:
+            self.show_window()
+            modal.raise_()
+            modal.activateWindow()
+            return
+        if self.updater.state == "installed":
+            self.restart_updated()
+        else:
+            self.show_window()
+            self.about()
+
+    def _update_announced(self, latest: str) -> None:
+        """<summary>The daily check found a version: say so in the log and, with a tray, in a notification.</summary>"""
+        self.log_msg(f"Version {latest} of {APP_NAME} is out. See Help, About.")
+        if self.tray is not None:
+            self._update_message_up = True
+            self.tray.showMessage(f"{APP_NAME} {latest} is out", "Click here to see it and update.",
+                                  QSystemTrayIcon.MessageIcon.Information, 10000)
+
+    def _message_clicked(self) -> None:
+        """
+        <summary>A notification was clicked: show the offer if the last one was about an update.</summary>
+        <remarks>Qt does not say which notification it was, and the "still running" one must not open About.</remarks>
+        """
+        if self._update_message_up:
+            self._update_message_up = False
+            self.update_action()
+
+    def _database_busy(self) -> bool:
+        """<summary>Whether a query or restore is running or queued, telling the user to wait if so.</summary>"""
+        if self._worker is None and not self._queue:
+            return False
+        QMessageBox.information(QApplication.activeModalWidget() or self, APP_NAME,
+                                "Database work is still running. Wait for it to finish first.")
+        return True
+
+    def install_update(self) -> None:
+        """<summary>Update now: start the install unless database work is running.</summary>"""
+        if not self._database_busy():
+            self.updater.install()
+
+    def _update_installed(self) -> None:
+        """
+        <summary>The new version is in place: offer the restart now if nothing is in the way.</summary>
+        <remarks>Work started, or another dialog opened, while the install ran is left alone; the restart then waits in the Help and tray menus.</remarks>
+        """
+        self.log_msg(self.updater.message)
+        modal = QApplication.activeModalWidget()
+        if self._worker is None and not self._queue and (modal is None or isinstance(modal, AboutDialog)):
+            self.restart_updated()
+
+    def restart_updated(self) -> None:
+        """
+        <summary>Close this copy and start the installed one, asking first when tabs are open because their SQL is not saved.</summary>
+        <remarks>The new copy is started only once this one has really closed, so a refused close never leaves two running.</remarks>
+        """
+        if self._database_busy():
+            return
+        modal = QApplication.activeModalWidget()
+        if self.tabs.count():
+            answer = QMessageBox.question(modal or self, APP_NAME,
+                                          "Restart Bakery now? Open tabs are closed and SQL typed in them is not kept.",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                          QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes or self._database_busy():
+                return
+        if isinstance(modal, AboutDialog):
+            modal.reject()
+        if self.quit_app():
+            started = QProcess.startDetached(PROGRAM, [])
+            if not (started[0] if isinstance(started, tuple) else started):
+                sys.stderr.write(f"{APP_NAME} is updated but could not be started again. Open it from the menu.\n")
 
     # -- system tray
     def _build_tray(self) -> QSystemTrayIcon | None:
@@ -2746,12 +2939,14 @@ class MainWindow(QMainWindow):
         tray.setToolTip(APP_NAME)
         menu = QMenu(self)
         menu.addAction(self.act_show)
+        menu.addAction(self.act_update)
         menu.addSeparator()
         menu.addAction(self.act_quit)
         menu.aboutToShow.connect(lambda: self.act_show.setText(
             f"Hide {APP_NAME}" if self.isVisible() and not self.isMinimized() else f"Show {APP_NAME}"))
         tray.setContextMenu(menu)
         tray.activated.connect(self._tray_activated)
+        tray.messageClicked.connect(self._message_clicked)
         tray.show()
         return tray
 
@@ -2787,10 +2982,11 @@ class MainWindow(QMainWindow):
         self.hide()
         if not self._tray_explained:
             self._tray_explained = True
+            self._update_message_up = False
             self.tray.showMessage(APP_NAME, "Still running in the system tray. Click the icon to show the window, "
                                   "or use its menu to quit.", QSystemTrayIcon.MessageIcon.Information, 5000)
 
-    def quit_app(self) -> None:
+    def quit_app(self) -> bool:
         """
         <summary>Quit for real, from the tray menu, File > Quit or Ctrl+Q: the close that follows ends the process instead of hiding.</summary>
         <remarks>
@@ -2799,16 +2995,17 @@ class MainWindow(QMainWindow):
         instead of quitting, so half typed work is not thrown away from the
         tray behind the user's back.
         </remarks>
+        <returns>True when the window closed and the process is ending.</returns>
         """
         modal = QApplication.activeModalWidget()
         if modal is not None:
             self.show_window()
             modal.raise_()
             modal.activateWindow()
-            return
+            return False
         self._quitting = True
         try:
-            self.close()
+            return self.close()
         finally:
             self._quitting = False
 
@@ -2820,7 +3017,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         """
         <summary>Refuse to close while database work runs; with a tray and no Quit asked for, hide instead; otherwise close the session and end the process.</summary>
-        <remarks>The application is set not to quit on the last window closing, so the quit here is explicit and happens on every real close, tray or not.</remarks>
+        <remarks>The application is set not to quit on the last window closing, so the quit here is explicit and happens on every real close, tray or not. A quit while an update is installing waits for it; the updater asks again when it ends.</remarks>
         """
         if self._worker is not None:
             if self.isHidden():
@@ -2830,6 +3027,13 @@ class MainWindow(QMainWindow):
             return
         if self.tray is not None and not self._quitting:
             self.hide_to_tray()
+            event.ignore()
+            return
+        if self.updater is not None and self.updater.hold_quit():
+            self.log_msg(self.updater.message)
+            if self.tray is not None:
+                self._update_message_up = False
+                self.tray.showMessage(APP_NAME, self.updater.message, QSystemTrayIcon.MessageIcon.Information, 5000)
             event.ignore()
             return
         if self.session is not None:
@@ -2879,5 +3083,7 @@ def main(argv: list[str] | None = None) -> int:
     win = MainWindow(store, passwords)
     holder["win"] = win
     app.commitDataRequest.connect(lambda _manager: win.end_session())
+    win.use_updater(Updater(store, win))
+    win.updater.start()
     win.show()
     return app.exec()

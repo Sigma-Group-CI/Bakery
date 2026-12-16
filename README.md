@@ -17,6 +17,20 @@ The screenshots use made up data.
 
 ## Install
 
+For Debian 12, Ubuntu 24.04, Linux Mint 22 or newer. Download `bakery_<version>_all.deb` from the
+[latest release](https://github.com/Sigma-Group-CI/Bakery/releases/latest), then install it from the folder it was saved in. If an older download is
+there too, give the new file's full name instead of the `*`:
+
+```bash
+sudo apt install ./bakery_*_all.deb
+```
+
+It brings in the packages it needs, adds Bakery to the application menu and offers new
+versions as they come out. See [Updates](#updates). `sudo apt remove bakery` takes it off
+again and leaves your connections where they are. The package is not signed.
+
+### From a clone
+
 Everything comes from the distro packages. No virtual environment and no pip.
 
 ```bash
@@ -52,11 +66,32 @@ sh bakery
 
 ## Where things are kept
 
-Settings and the saved connections live in one file beside the app, `bakery.json`,
-created on first save; `bakery.example.json` shows the shape. It never holds a password.
+Settings and the saved connections live in one file, `bakery.json`, created on first save;
+`bakery.example.json` shows the shape. The installed package keeps it in `~/.config/bakery/`.
+A copy run from a folder keeps it in that folder, beside the app. It never holds a password.
 A connection with **Remember password** ticked keeps its password in
 `~/.config/bakery/passwords.json`, owner only; one without is asked for on connect and
 kept in memory until the app closes. `bakery.json` is ignored by git.
+
+To move from a copy run from a folder to the installed package, close Bakery and copy that
+folder's `bakery.json` to `~/.config/bakery/`. If you ran `install.sh`, its launcher
+(`~/.local/bin/bakery`) and menu entry (`~/.local/share/applications/bakery.desktop`) come
+before the package's own, so move those two away or the old copy will keep starting.
+
+## Updates
+
+The installed package asks GitHub once a day whether there is a newer release. If there is,
+it says so in **Help, About** and the Help menu, and where the desktop has a system tray, in a
+notification and the tray menu. Nothing is
+installed until you press **Update now**, which downloads the new package, checks it against
+the release's SHA-256 checksum, asks for your password and installs it. It waits for a
+running query or restore, and asks before restarting when tabs are open, because SQL typed in
+them is not saved. Installing needs `pkexec`, which desktops normally have; without it, use
+the release page. **Not this version** stops it offering that release, and the daily look can
+be switched off in the same place.
+
+A copy run from a release zip is told about new versions but does not install them. A clone
+does not look by itself; update it with `git pull`.
 
 ## Security notes
 
@@ -72,6 +107,11 @@ kept in memory until the app closes. `bakery.json` is ignored by git.
 - **Find servers** lists the running Docker containers, checks port 1433 on this machine and
   sends a SQL Server Browser broadcast (UDP 1434) on the local network. It does this only
   when you ask for it.
+
+- The daily look for a new version is one request to GitHub, carrying the program's name and
+  version and nothing about your servers or connections. As with any web request, GitHub sees
+  your IP address. Updates are fetched over HTTPS from this project's GitHub releases. The checksum shows the file arrived whole; releases are not
+  signed.
 
 ## How it works
 
@@ -126,7 +166,7 @@ desktop theme leaves the editors and grids light. It applies at once and is kept
 python3 -m unittest discover -s tests -t .
 ```
 
-No server, Docker or display is needed. `build-zip.sh` is the author's own release
+No server, Docker or display is needed; the packaging tests need `dpkg-deb` and `rsync`. `build-zip.sh` is the author's own release
 packaging. It relies on local files that are not part of this repository, so it stops with
 a message in a clone; nothing in it is needed to install or run Bakery.
 
@@ -135,12 +175,12 @@ a message in a clone; nothing in it is needed to install or run Bakery.
 ```
 bakery                     launcher for running from this folder
 bakery.json                settings and connections, created at runtime (see bakery.example.json)
-bakery_app/                the package: model, sql, docker, finder, db, gui
+bakery_app/                the package: model, sql, docker, finder, db, updaterules, updater, gui
 docs/                      the README banner and screenshots
 icons/                     the SVG icon and its rendered PNG sizes
 install.sh                 per user install (launcher, icon and menu entry)
 tests/                     unit tests, no server or display needed
-tools/                     packaging checks, the icon renderer and the banner renderer
+tools/                     the .deb builder, packaging checks, the icon renderer and the banner renderer
 build-zip.sh               the author's release packaging
 ```
 

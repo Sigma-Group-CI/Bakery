@@ -7,7 +7,9 @@
     "max_rows": 10000,
     "backup_dir": "/var/opt/mssql/backups",
     "confirm_destructive": true,
-    "theme": "dark"
+    "theme": "dark",
+    "check_updates": true,
+    "skipped_update": ""
   },
   "connections": [
     {

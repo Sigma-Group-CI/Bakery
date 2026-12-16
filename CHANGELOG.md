@@ -2,6 +2,13 @@
 
 Newest first. One line per change.
 
+## 1.0.10 (16th December 2026)
+
+- A Debian package. It keeps settings and connections in `~/.config/bakery/`.
+- Updates: the installed package looks on GitHub once a day and offers a newer version in a
+  notification, the Help and tray menus and About. Update now installs it after asking for
+  your password. The daily look can be switched off in About.
+
 ## 1.0.9 (16th December 2026)
 
 - The activity log can be read on the dark theme: ordinary lines were drawn black and now

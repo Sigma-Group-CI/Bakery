@@ -44,6 +44,7 @@ SETTING_RANGES = {
 HOST_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 CONTAINER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+VERSION_PATTERN = re.compile(r"[vV]?[0-9]{1,5}(\.[0-9]{1,5}){2}\Z")
 
 
 def _coerce(value, kind):
@@ -71,6 +72,9 @@ class Settings:
     /var/opt/mssql so a folder under it is always writable by the server.
     theme is system, dark or light: system keeps the desktop's style and palette.
     Dark is the default, and an unknown value falls back to it.
+    check_updates is the daily look for a new release and skipped_update the
+    version the user chose not to be offered; both are set in the About
+    dialog, not in Settings, and belong to <see cref="updater.Updater"/>.
     </remarks>
     """
     login_timeout: int = 8
@@ -80,6 +84,8 @@ class Settings:
     backup_dir: str = "/var/opt/mssql/backups"
     confirm_destructive: bool = True
     theme: str = "dark"
+    check_updates: bool = True
+    skipped_update: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "Settings":
@@ -102,6 +108,8 @@ class Settings:
             self.backup_dir = Settings().backup_dir
         if self.theme not in THEMES:
             self.theme = "dark"
+        if self.skipped_update and not VERSION_PATTERN.match(self.skipped_update):
+            self.skipped_update = ""
 
     def copy(self) -> "Settings":
         """<summary>An independent copy, for a dialog to edit without touching the live object until saved.</summary>"""

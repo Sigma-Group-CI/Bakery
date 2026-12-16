@@ -5,6 +5,10 @@
 #   ./build-zip.sh --no-bump    same, keeping the current VERSION
 #   ./build-zip.sh --skip-tests emergencies only, prints UNVERIFIED BUILD
 #
+# "Bakery Dist/" gets the runtime zip, the Debian package tools/build-deb.sh makes
+# from the same stage, and SHA256SUMS over this version's two files. The updater in
+# the app reads SHA256SUMS from the release, so it must be uploaded under that name.
+#
 # The version bump is written back only after everything has succeeded, so a
 # failed build never eats a number.
 set -euo pipefail
@@ -54,7 +58,7 @@ done
 die()  { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "WARNING: $*" >&2; }
 
-for tool in rsync zip unzip python3; do
+for tool in rsync zip unzip python3 dpkg-deb sha256sum; do
     command -v "$tool" >/dev/null || die "$tool not found: sudo apt install $tool"
 done
 [ "$USES_VITE" = "yes" ] && { command -v npm >/dev/null || die "npm not found"; }
@@ -78,7 +82,8 @@ fi
 
 # 2. Stage -------------------------------------------------------------------
 stage="$(mktemp -d)"; src_stage="$(mktemp -d)"
-trap 'rm -rf "$stage" "$src_stage"' EXIT
+deb_check="$(mktemp -d)"
+trap 'rm -rf "$stage" "$src_stage" "$deb_check"' EXIT
 
 # Local-only exclusions are kept in .git/info/exclude, not here and not in
 # .gitignore, because this script and .gitignore both ship in the source zip
@@ -175,9 +180,26 @@ bash tools/publish-scan.sh "$stage" "$src_stage" || die "publish scan failed: no
 mkdir -p "$PRODUCT Dist" "$PRODUCT Git"
 dist_zip="$root/$PRODUCT Dist/$SLUG-v$next.zip"
 git_zip="$root/$PRODUCT Git/$SLUG-v$next-src.zip"
+# The .deb is made from the checked Dist stage, then unpacked and put through the same
+# checks, because the launcher and control file are written after the stage was
+# checked. Nothing in the output folders changes until the package has passed, so
+# a failed build cannot leave a zip there that SHA256SUMS does not match.
+deb="$root/$PRODUCT Dist/${SLUG}_${next}_all.deb"
+deb_out="$deb_check/out"; deb_tree="$deb_check/tree"
+mkdir -p "$deb_out"
+bash tools/build-deb.sh "$stage" "$next" "$deb_out" || die "deb package failed"
+dpkg-deb -R "$deb_out/$(basename "$deb")" "$deb_tree" || die "corrupt package"
+assert_local_excluded "$deb_tree"
+python3 tools/check_house_rules.py "$deb_tree" "${ALLOW[@]}" || die "house rules gate failed on the package"
+bash tools/publish-scan.sh "$deb_tree" || die "publish scan failed on the package"
+diff -r "$stage/bakery_app" "$deb_tree/usr/lib/bakery/bakery_app" || die "the package's application differs from the Dist stage"
+hits="$(find "$deb_tree" \( -name '__pycache__' -o -name '*.json' -o -iname '*secret*' -o -iname '*password*' -o -iname '*cred*' -o -iname '*.pem' -o -iname '*.key' -o -iname '.env*' \) -print)"
+[ -n "$hits" ] && { echo "$hits"; die "bad entries in the package"; }
 rm -f "$dist_zip" "$git_zip"
 ( cd "$stage"     && zip -qr "$dist_zip" . -x '.git/*' )
 ( cd "$src_stage" && zip -qr "$git_zip"  . -x '.git/*' )
+cp -f "$deb_out/$(basename "$deb")" "$deb"
+( cd "$PRODUCT Dist" && sha256sum "$(basename "$dist_zip")" "$(basename "$deb")" > SHA256SUMS && sha256sum -c --quiet SHA256SUMS ) || die "SHA256SUMS failed"
 
 # 5. Mirrors -----------------------------------------------------------------
 case "$KIND" in
@@ -186,7 +208,10 @@ case "$KIND" in
     *)   die "KIND must be web or app" ;;
 esac
 mkdir -p "$local_copy"
-rsync -a --delete "$stage/" "$local_copy/"
+# The app run from this folder keeps its settings beside itself, so the server
+# owned files are protected from --delete here as well as in the docroot.
+protect=(); for owned in "${SERVER_OWNED[@]}"; do protect+=( --exclude="/$owned" ); done
+rsync -a --delete "${protect[@]}" "$stage/" "$local_copy/"
 echo "Mirrored: $local_copy"
 
 if [ -n "$APACHE_NAME" ]; then
@@ -211,6 +236,7 @@ for z in "$dist_zip" "$git_zip"; do
     [ -n "$hits" ] && { echo "$hits"; die "secret looking entries in $z"; }
     echo "Built: $(basename "$z") ($(du -m "$z" | cut -f1) MB, $(unzip -l "$z" | tail -1 | awk '{print $2}') entries)"
 done
+echo "Built: $(basename "$deb") ($(du -k "$deb" | cut -f1) KB, $(dpkg-deb -c "$deb" | grep -vc '/$') files), SHA256SUMS"
 
 # 7. Persist the bump only now that everything worked ------------------------
 if [ "$bump" = 1 ]; then

@@ -28,7 +28,9 @@ bash install.sh
 
 - `python3-pyqt6`: the GUI toolkit
 - `python3-pymssql`: the SQL Server driver (FreeTDS underneath, no Microsoft ODBC install needed)
-- `docker`: optional, only for finding containers and restoring a local `.bak` into one
+- Docker: optional, only for finding containers and restoring a local `.bak` into one. The
+  distro package is `docker.io`; Docker's own packages work too. Your user needs access to
+  Docker, usually by being in the `docker` group.
 
 `install.sh` needs no root. It writes a launcher into `~/.local/bin`, the icon into your
 icon theme and a menu entry. The launcher points at this folder, so keep the folder and
@@ -67,7 +69,9 @@ kept in memory until the app closes. `bakery.json` is ignored by git.
 - The query editor, the browser's filter and order boxes and the designer's join text run
   the T-SQL you type with the rights of the login. Use a login with only the rights the
   job needs.
-- **Find servers** sends a broadcast on the local network, and only when you ask for it.
+- **Find servers** lists the running Docker containers, checks port 1433 on this machine and
+  sends a SQL Server Browser broadcast (UDP 1434) on the local network. It does this only
+  when you ask for it.
 
 ## How it works
 
